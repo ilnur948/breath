@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Дыхание — практики</title>
+
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f1220" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f5fa" media="(prefers-color-scheme: light)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Дыхание">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div id="progressBar" class="progress-bar" aria-hidden="true"></div>
+
+<header>
+  <h1>Дыхательные практики</h1>
+  <p id="subtitle">Выберите практику</p>
+  <button id="btnTheme" class="icon-btn" aria-label="Переключить тему" title="Тема">🌙</button>
+</header>
+
+<nav class="tabs" id="tabs" role="tablist" aria-label="Практики"></nav>
+
+<section class="stage">
+  <div class="phase-label" id="phaseLabel" aria-live="polite">Готовы?</div>
+  <div class="counter" id="counter" aria-live="off"></div>
+
+  <div class="ring-wrap" id="ringWrap" role="button" tabindex="0"
+       aria-label="Круг дыхания. Коснитесь, чтобы завершить задержку без воздуха.">
+    <div class="ring" id="ring"></div>
+    <div class="ring-touch" id="ringTouch" aria-hidden="true"></div>
+  </div>
+
+  <div class="hint" id="hint"></div>
+  <div class="round-dots" id="roundDots" aria-hidden="true"></div>
+
+  <div class="stats">
+    <span>Цикл <b id="statCycle">0</b></span>
+    <span>Время <b id="statTime">0:00</b></span>
+    <span>Осталось <b id="statLeft">—</b></span>
+  </div>
+
+  <div class="controls">
+    <button class="btn" id="btnStart">Начать</button>
+    <button class="btn secondary" id="btnPause" disabled>Пауза</button>
+    <button class="btn secondary" id="btnStop" disabled>Стоп</button>
+  </div>
+</section>
+
+<section class="settings">
+  <h3>Настройки</h3>
+
+  <div class="row">
+    <label for="optSound">Звуковые сигналы</label>
+    <span class="switch"><input type="checkbox" id="optSound" checked><span class="slider"></span></span>
+  </div>
+  <div class="row">
+    <label for="optVibro">Вибрация</label>
+    <span class="switch"><input type="checkbox" id="optVibro" checked><span class="slider"></span></span>
+  </div>
+  <div class="row">
+    <label for="optWake">Не гасить экран</label>
+    <span class="switch"><input type="checkbox" id="optWake" checked><span class="slider"></span></span>
+  </div>
+
+  <div id="cfgArea"></div>
+
+  <h3>Приложение</h3>
+  <div class="row">
+    <label>Обновления</label>
+    <button class="btn secondary small" id="btnCheckUpdate">Проверить</button>
+  </div>
+  <div class="row" id="updateRow" style="display:none">
+    <label>Доступно обновление</label>
+    <button class="btn small" id="btnApplyUpdate">Обновить</button>
+  </div>
+  <div class="row" id="installRow" style="display:none">
+    <label>Установить приложение</label>
+    <button class="btn small" id="btnInstall">Установить</button>
+  </div>
+  <div class="row">
+    <label>Статус</label>
+    <span id="netStatus" class="net-status">—</span>
+  </div>
+</section>
+
+<p class="desc" id="desc"></p>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
