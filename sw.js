@@ -1,6 +1,6 @@
 // ВАЖНО: при релизе менять здесь И в js/version.js (APP_VERSION).
 // sw.js не может импортировать ES-модули, поэтому строка дублируется.
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
 const CACHE = `breath-${VERSION}`;
 
 const ASSETS = [
