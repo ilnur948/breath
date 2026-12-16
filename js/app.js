@@ -1,537 +1,308 @@
-import { PRACTICES, PHASE_TEXT } from "./practices.js";
-import { SessionEngine } from "./engine.js";
-import { beep, vibro } from "./audio.js";
-import { toast, fmt, clamp, getTheme, applyTheme, cycleTheme } from "./ui.js";
-import { initPWA, checkForUpdates, applyUpdate, promptInstall } from "./pwa.js";
-import { APP_VERSION, APP_BUILD } from "./version.js";
+import { t } from './i18n.js';
+import { VERSION } from './version.js';
+import { MeditationTimer } from './timer.js';
+import { getSettings, setSetting } from './storage.js';
+import {
+  showScreen, renderPresets, fmtClock, onClearHistory, PRESETS,
+} from './ui.js';
 
-/* ============================================================
-   Состояние
-   ============================================================ */
-let current = "wimhof";
-let settings = {};
-let engine = null;
-let wakeLock = null;
+let settings = null;
+let selectedMinutes = 10;
+let swRegistration = null;
 
-const SETTINGS_KEY = "breath_settings_v2";
-
-/* ============================================================
-   DOM
-   ============================================================ */
 const $ = (id) => document.getElementById(id);
 
-const tabsEl       = $("tabs");
-const ring         = $("ring");
-const ringWrap     = $("ringWrap");
-const ringTouch    = $("ringTouch");
-const phaseLabel   = $("phaseLabel");
-const counterEl    = $("counter");
-const hintEl       = $("hint");
-const dotsEl       = $("roundDots");
-const statCycle    = $("statCycle");
-const statTime     = $("statTime");
-const statLeft     = $("statLeft");
-const progressBar  = $("progressBar");
-const btnStart     = $("btnStart");
-const btnPause     = $("btnPause");
-const btnStop      = $("btnStop");
-const cfgArea      = $("cfgArea");
-const descEl       = $("desc");
-const subtitle     = $("subtitle");
-const optSound     = $("optSound");
-const optVibro     = $("optVibro");
-const optWake      = $("optWake");
-const btnTheme     = $("btnTheme");
-const btnCheckUpdate = $("btnCheckUpdate");
-const btnApplyUpdate = $("btnApplyUpdate");
-const updateRow    = $("updateRow");
-const installRow   = $("installRow");
-const btnInstall   = $("btnInstall");
-const appVersionEl = $("appVersion");
+const els = {
+  presets: $('presets'),
+  customMin: $('custom-min'),
+  startBtn: $('start-btn'),
+  clock: $('session-clock'),
+  sessionLabel: $('session-label'),
+  pauseBtn: $('pause-btn'),
+  stopBtn: $('stop-btn'),
+  appVersion: $('app-version'),
+  iosNote: $('ios-note'),
+  updateBanner: $('update-banner'),
+  updateText: $('update-text'),
+  updateBtn: $('update-btn'),
+  checkUpdateBtn: $('check-update-btn'),
+};
 
-/* ============================================================
-   Настройки
-   ============================================================ */
-function loadSettings() {
-  try {
-    settings = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
-  } catch (e) { settings = {}; }
-  if (typeof settings.sound !== "boolean") settings.sound = true;
-  if (typeof settings.vibro !== "boolean") settings.vibro = true;
-  if (typeof settings.wake  !== "boolean") settings.wake  = true;
-  if (!settings.practices) settings.practices = {};
+/* ---------- Тема ---------- */
+
+function applyTheme(mode) {
+  const html = document.documentElement;
+  if (mode === 'system') html.removeAttribute('data-theme');
+  else html.setAttribute('data-theme', mode);
 }
 
-function saveSettings() {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
-}
+/* ---------- Таймер ---------- */
 
-function cfgVal(id) {
-  const p = PRACTICES[id];
-  const s = settings.practices[id] || {};
-  return Object.assign({}, p.cfg, s);
-}
-
-/* ============================================================
-   Вкладки
-   ============================================================ */
-function renderTabs() {
-  tabsEl.innerHTML = "";
-  Object.keys(PRACTICES).forEach((id) => {
-    const b = document.createElement("button");
-    b.className = "tab" + (id === current ? " active" : "");
-    b.textContent = PRACTICES[id].name;
-    b.dataset.practice = id;
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", id === current ? "true" : "false");
-    tabsEl.appendChild(b);
-  });
-}
-
-tabsEl.addEventListener("click", (e) => {
-  const btn = e.target.closest("button.tab");
-  if (!btn) return;
-  if (engine && engine.running) stopSession();
-  current = btn.dataset.practice;
-  renderTabs();
-  renderSettings();
-  renderDesc();
-  resetUI();
-  beep("click", optSound.checked);
+const timer = new MeditationTimer({
+  onTick: ({ remaining }) => {
+    if (els.clock) els.clock.textContent = fmtClock(remaining);
+  },
+  onFinish: () => {
+    document.body.classList.remove('session-active');
+    showScreen('timer');
+  },
+  onStateChange: (state) => {
+    if (state === 'running' || state === 'paused') {
+      document.body.classList.add('session-active');
+      showScreen('session');
+      if (els.sessionLabel) {
+        els.sessionLabel.textContent = state === 'paused' ? t.sessionLabelPaused : t.sessionLabel;
+      }
+      if (els.pauseBtn) {
+        els.pauseBtn.textContent = state === 'paused' ? t.resume : t.pause;
+      }
+    } else {
+      document.body.classList.remove('session-active');
+    }
+  },
 });
 
-/* ============================================================
-   Настройки практики
-   ============================================================ */
-function renderSettings() {
-  const p = PRACTICES[current];
-  cfgArea.innerHTML = "";
-  p.cfgDefs.forEach((d) => {
-    const row = document.createElement("div");
-    row.className = "row";
-
-    const lab = document.createElement("label");
-    lab.textContent = d.label;
-    lab.htmlFor = "cfg_" + d.key;
-
-    const inp = document.createElement("input");
-    inp.type = "number";
-    inp.id = "cfg_" + d.key;
-    inp.min = String(d.min ?? 1);
-    inp.max = String(d.max ?? 600);
-    inp.value = String(cfgVal(current)[d.key]);
-
-    inp.addEventListener("change", () => {
-      let v = parseInt(inp.value, 10);
-      if (isNaN(v)) v = d.min ?? 1;
-      v = clamp(v, d.min ?? 1, d.max ?? 600);
-      inp.value = String(v);
-      settings.practices[current] = settings.practices[current] || {};
-      settings.practices[current][d.key] = v;
-      saveSettings();
-    });
-
-    row.appendChild(lab);
-    row.appendChild(inp);
-    cfgArea.appendChild(row);
-  });
+function isSessionActive() {
+  return timer.state === 'running' || timer.state === 'paused';
 }
 
-function renderDesc() {
-  descEl.innerHTML = PRACTICES[current].desc;
-  subtitle.textContent = PRACTICES[current].name;
-  const c = PRACTICES[current].color;
-  ring.style.background = `radial-gradient(circle, ${c}, ${c}55)`;
-  ring.style.boxShadow = `0 0 40px ${c}88`;
-}
-
-/* ============================================================
-   UI-сброс
-   ============================================================ */
-function resetUI() {
-  phaseLabel.textContent = "Готовы?";
-  counterEl.textContent = "";
-  hintEl.textContent = "Нажмите «Начать»";
-  dotsEl.innerHTML = "";
-  statCycle.textContent = "0";
-  statTime.textContent = "0:00";
-  statLeft.textContent = "—";
-  ring.style.transform = "scale(1)";
-  ringTouch.classList.remove("visible");
-  progressBar.classList.remove("active");
-  progressBar.style.width = "0%";
-  btnStart.disabled = false;
-  btnPause.disabled = true;
-  btnStop.disabled = true;
-  btnPause.textContent = "Пауза";
-}
-
-/* ============================================================
-   Очередь фаз
-   ============================================================ */
-function buildQueue() {
-  const p = PRACTICES[current];
-  const queue = [];
-  let totalCycles = 0;
-
-  if (p.engine === "wimhof") {
-    const c = cfgVal(current);
-    totalCycles = c.rounds;
-    queue.push(["prep", 3, "Сядьте удобно. Дышите спокойно.", 0]);
-    for (let r = 0; r < c.rounds; r++) {
-      queue.push(["breath", c.breaths, "Мощно: вдох полностью, выдох расслабленно", r + 1]);
-      queue.push(["holdEmpty", -1, "Выдохните и держите без воздуха. Коснитесь круга, когда захотите вдохнуть", r + 1]);
-      queue.push(["inhale", 2, "Глубокий вдох", r + 1]);
-      queue.push(["holdFull", c.holdFull, "Держите на вдохе", r + 1]);
-      if (r < c.rounds - 1) queue.push(["rest", c.rest, "Восстановите дыхание", r + 1]);
-    }
-  } else {
-    const c = cfgVal(current);
-    totalCycles = (current === "coherent") ? c.minutes * 6 : c.cycles;
-    for (let i = 0; i < totalCycles; i++) {
-      p.phases.forEach((ph) => {
-        queue.push([ph[0], ph[1], null, i + 1]);
-      });
-    }
-  }
-
-  return { queue, totalCycles };
-}
-
-/* ============================================================
-   Dots
-   ============================================================ */
-function renderDots(totalCycles, currentRound) {
-  dotsEl.innerHTML = "";
-  if (totalCycles > 0 && totalCycles <= 20) {
-    for (let i = 0; i < totalCycles; i++) {
-      const d = document.createElement("div");
-      const r = i + 1;
-      d.className = "dot" + (r < currentRound ? " done" : r === currentRound ? " current" : "");
-      dotsEl.appendChild(d);
-    }
-  }
-}
-
-/* ============================================================
-   Wake Lock
-   ============================================================ */
-async function requestWakeLock() {
-  if (!settings.wake) return;
-  if (!("wakeLock" in navigator)) return;
-  try {
-    wakeLock = await navigator.wakeLock.request("screen");
-    wakeLock.addEventListener("release", () => { wakeLock = null; });
-  } catch (e) { /* ignore */ }
-}
-
-function releaseWakeLock() {
-  if (wakeLock) {
-    wakeLock.release().catch(() => {});
-    wakeLock = null;
-  }
-}
-
-/* ============================================================
-   Сессия
-   ============================================================ */
-let totalCycles = 0;
-let totalDuration = 0;
-let breathCount = 0;
-
-function estimateDuration(queue) {
-  let t = 0;
-  queue.forEach(([key, dur]) => {
-    if (key === "breath") t += dur * 3.5;
-    else if (dur > 0) t += dur;
-    else t += 15;
-  });
-  return t;
-}
+/* ---------- Запуск сессии ---------- */
 
 function startSession() {
-  if (engine && engine.running) return;
+  const custom = Number(els.customMin?.value);
+  const minutes = custom > 0 ? custom : selectedMinutes;
+  if (!minutes || minutes < 1) return;
 
-  const { queue, totalCycles: tc } = buildQueue();
-  totalCycles = tc;
-  totalDuration = estimateDuration(queue);
-  breathCount = 0;
-
-  engine = new SessionEngine({
-    onPhase: handlePhase,
-    onTick: handleTick,
-    onFinish: handleFinish
-  });
-  engine.load(queue);
-
-  btnStart.disabled = true;
-  btnPause.disabled = false;
-  btnStop.disabled = false;
-  btnPause.textContent = "Пауза";
-  progressBar.classList.add("active");
-
-  requestWakeLock();
-  engine.start();
+  setSetting('lastDuration', minutes).catch(() => {});
+  if (els.clock) els.clock.textContent = fmtClock(minutes * 60_000);
+  timer.setSettings(settings);
+  timer.start(minutes);
 }
 
-function handlePhase({ key, dur, hint, round }) {
-  phaseLabel.textContent = PHASE_TEXT[key] || key;
-  hintEl.textContent = hint || "";
-
-  renderDots(totalCycles, round || 1);
-  statCycle.textContent = String(round || 0);
-
-  ringTouch.classList.toggle("visible", key === "holdEmpty");
-
-  if (key === "inhale" || key === "inhale2") beep("inhale", optSound.checked);
-  else if (key === "exhale") beep("exhale", optSound.checked);
-  else if (key === "hold" || key === "holdFull" || key === "holdEmpty") beep("hold", optSound.checked);
-  else if (key === "breath") beep("inhale", optSound.checked);
-
-  if (key === "exhale") vibro(60, optVibro.checked);
-  else if (key === "holdEmpty") vibro([40, 40, 40], optVibro.checked);
-
-  if (key === "breath") {
-    breathCount = 0;
-    counterEl.textContent = "0";
-  }
-  if (key === "prep") {
-    counterEl.textContent = String(dur);
-  }
-  if (key === "holdEmpty") {
-    counterEl.textContent = "0:00";
-  }
-}
-
-function handleTick({ key, elapsed, dur }) {
-  statTime.textContent = fmt(engine.elapsedTotal());
-
-  const total = engine.elapsedTotal();
-  if (totalDuration > 0) {
-    const pct = Math.min(100, (total / totalDuration) * 100);
-    progressBar.style.width = pct + "%";
-    const left = Math.max(0, totalDuration - total);
-    statLeft.textContent = fmt(left);
-  }
-
-  if (key === "breath") {
-    const perBreath = 3.5;
-    const n = Math.min(Math.floor(elapsed / perBreath) + 1, dur);
-    breathCount = n;
-    counterEl.textContent = String(n);
-
-    const frac = (elapsed % perBreath) / perBreath;
-    const scale = frac < 0.4
-      ? 0.55 + 0.45 * (frac / 0.4)
-      : 1.0 - 0.45 * ((frac - 0.4) / 0.6);
-    setScale(scale);
-
-    if (elapsed >= dur * perBreath) {
-      engine.finishBreath();
-    }
-    return;
-  }
-
-  if (dur > 0) {
-    const remain = Math.max(0, dur - elapsed);
-    counterEl.textContent = String(Math.ceil(remain));
-  } else if (key === "holdEmpty") {
-    counterEl.textContent = fmt(elapsed);
-  }
-
-  animateRing(key, elapsed, dur);
-}
-
-function animateRing(key, elapsed, dur) {
-  if (key === "inhale") {
-    setScale(0.55 + 0.45 * Math.min(elapsed / dur, 1));
-  } else if (key === "inhale2") {
-    setScale(0.98 + 0.08 * Math.min(elapsed / dur, 1));
-  } else if (key === "exhale") {
-    setScale(1.06 - 0.51 * Math.min(elapsed / dur, 1));
-  } else if (key === "hold" || key === "holdFull" || key === "holdEmpty") {
-    setScale(1 + 0.02 * Math.sin(elapsed * 2.2));
-  } else if (key === "rest" || key === "prep") {
-    setScale(1);
-  }
-}
-
-function setScale(s) {
-  ring.style.transform = `scale(${s.toFixed(3)})`;
-}
-
-function handleFinish() {
-  releaseWakeLock();
-  phaseLabel.textContent = "Готово!";
-  counterEl.textContent = "";
-  hintEl.textContent = "Отличная работа. Пара минут без счёта — и можно возвращаться к делам.";
-  ring.style.transform = "scale(1)";
-  ringTouch.classList.remove("visible");
-  progressBar.classList.remove("active");
-  progressBar.style.width = "0%";
-  statLeft.textContent = "0:00";
-
-  btnStart.disabled = false;
-  btnPause.disabled = true;
-  btnStop.disabled = true;
-
-  vibro([80, 60, 80], optVibro.checked);
-  beep("finish", optSound.checked);
-  toast("Сессия завершена", 1800);
+function pauseOrResume() {
+  if (timer.state === 'running') timer.pause();
+  else if (timer.state === 'paused') timer.resume();
 }
 
 function stopSession() {
-  if (engine) engine.stop();
-  releaseWakeLock();
-  resetUI();
+  timer.stop(true);
 }
 
-/* ============================================================
-   Кнопки
-   ============================================================ */
-btnStart.addEventListener("click", startSession);
-btnStop.addEventListener("click", stopSession);
+/* ---------- Настройки ---------- */
 
-btnPause.addEventListener("click", () => {
-  if (!engine || !engine.running) return;
-  if (!engine.paused) {
-    engine.pause();
-    btnPause.textContent = "Продолжить";
-    phaseLabel.textContent = "Пауза";
-  } else {
-    engine.resume();
-    btnPause.textContent = "Пауза";
+function bindSettings() {
+  const sSound = $('set-sound');
+  const sVib = $('set-vibration');
+  const sInt = $('set-interval');
+  const sTheme = $('set-theme');
+
+  if (!sSound || !sVib || !sInt || !sTheme) {
+    console.warn('Настройки: не все элементы найдены', { sSound, sVib, sInt, sTheme });
+    return;
   }
-});
 
-ringWrap.addEventListener("click", () => {
-  if (!engine || !engine.running || engine.paused) return;
-  engine.skipHoldEmpty();
-});
+  sSound.checked = settings.sound;
+  sVib.checked = settings.vibration;
+  sInt.value = String(settings.interval);
+  sTheme.value = settings.theme;
 
-ringWrap.addEventListener("keydown", (e) => {
-  if (e.code === "Space" || e.code === "Enter") {
-    e.preventDefault();
-    ringWrap.click();
-  }
-});
-
-document.addEventListener("keydown", (e) => {
-  const tag = (e.target && e.target.tagName) || "";
-  if (tag === "INPUT" || tag === "TEXTAREA") return;
-
-  if (e.code === "Space") {
-    e.preventDefault();
-    if (!engine || !engine.running) startSession();
-    else btnPause.click();
-  } else if (e.code === "Escape") {
-    if (engine && engine.running) stopSession();
-  }
-});
-
-window.addEventListener("beforeunload", (e) => {
-  if (engine && engine.running) {
-    e.preventDefault();
-    e.returnValue = "";
-  }
-});
-
-/* ============================================================
-   Тема
-   ============================================================ */
-btnTheme.addEventListener("click", () => {
-  cycleTheme();
-  renderDesc();
-});
-
-/* ============================================================
-   Настройки: свитчи
-   ============================================================ */
-optSound.checked = settings.sound;
-optVibro.checked = settings.vibro;
-optWake.checked  = settings.wake;
-
-optSound.addEventListener("change", () => { settings.sound = optSound.checked; saveSettings(); });
-optVibro.addEventListener("change", () => { settings.vibro = optVibro.checked; saveSettings(); });
-optWake.addEventListener("change",  () => { settings.wake  = optWake.checked;  saveSettings(); });
-
-/* ============================================================
-   Версия приложения
-   ============================================================ */
-function renderVersion() {
-  appVersionEl.textContent = `v${APP_VERSION} · ${APP_BUILD}`;
-  appVersionEl.title = navigator.onLine ? "Онлайн" : "Офлайн";
+  sSound.addEventListener('change', () => {
+    settings.sound = sSound.checked;
+    setSetting('sound', settings.sound);
+    timer.setSettings(settings);
+  });
+  sVib.addEventListener('change', () => {
+    settings.vibration = sVib.checked;
+    setSetting('vibration', settings.vibration);
+    timer.setSettings(settings);
+  });
+  sInt.addEventListener('change', () => {
+    settings.interval = Number(sInt.value);
+    setSetting('interval', settings.interval);
+    timer.setSettings(settings);
+  });
+  sTheme.addEventListener('change', () => {
+    settings.theme = sTheme.value;
+    setSetting('theme', settings.theme);
+    applyTheme(settings.theme);
+  });
 }
 
-window.addEventListener("online", () => {
-  renderVersion();
-  toast("Сеть появилась");
-});
-window.addEventListener("offline", () => {
-  renderVersion();
-  toast("Офлайн-режим");
-});
+/* ---------- Отключение зума ---------- */
 
-/* ============================================================
-   PWA
-   ============================================================ */
-initPWA({
-  onUpdateAvailable: () => {
-    updateRow.style.display = "flex";
-  },
-  onOfflineReady: () => {
-    toast("Приложение готово к работе офлайн", 2200);
-  },
-  onInstallAvailable: (available = true) => {
-    installRow.style.display = available ? "flex" : "none";
+function disableZoomGestures() {
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => {
+    document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  });
+
+  document.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) e.preventDefault();
+  }, { passive: false });
+
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouchEnd <= 300) e.preventDefault();
+    lastTouchEnd = now;
+  }, { passive: false });
+}
+
+/* ---------- Service Worker и обновления ---------- */
+
+function showUpdateBanner() {
+  if (els.updateBanner) els.updateBanner.hidden = false;
+}
+
+function hideUpdateBanner() {
+  if (els.updateBanner) els.updateBanner.hidden = true;
+}
+
+function setupServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    swRegistration = reg;
+
+    if (reg.waiting) showUpdateBanner();
+
+    reg.addEventListener('updatefound', () => {
+      const newWorker = reg.installing;
+      if (!newWorker) return;
+      newWorker.addEventListener('statechange', () => {
+        if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+          showUpdateBanner();
+        }
+      });
+    });
+  }).catch((e) => console.warn('SW register failed', e));
+
+  if (els.updateBtn) {
+    els.updateBtn.addEventListener('click', () => {
+      const waiting = swRegistration && swRegistration.waiting;
+      if (waiting) waiting.postMessage({ type: 'SKIP_WAITING' });
+      hideUpdateBanner();
+    });
   }
-});
+}
 
-btnCheckUpdate.addEventListener("click", async () => {
-  btnCheckUpdate.disabled = true;
+async function checkForUpdates() {
+  if (!swRegistration) {
+    if (els.checkUpdateBtn) els.checkUpdateBtn.textContent = t.updateFailed;
+    setTimeout(() => {
+      if (els.checkUpdateBtn) els.checkUpdateBtn.textContent = t.checkUpdate;
+    }, 2000);
+    return;
+  }
+
+  if (els.checkUpdateBtn) {
+    els.checkUpdateBtn.disabled = true;
+    els.checkUpdateBtn.textContent = t.checkingUpdate;
+  }
+
   try {
-    const res = await checkForUpdates();
-    if (res.offline) {
-      toast("Нет сети — проверка невозможна");
-    } else if (res.available) {
-      updateRow.style.display = "flex";
-      toast("Доступно обновление");
+    await swRegistration.update();
+    await new Promise((r) => setTimeout(r, 600));
+
+    if (swRegistration.waiting) {
+      showUpdateBanner();
+      if (els.checkUpdateBtn) els.checkUpdateBtn.textContent = t.updateAvailable;
     } else {
-      toast("У вас последняя версия");
+      if (els.checkUpdateBtn) els.checkUpdateBtn.textContent = t.upToDate;
     }
-  } catch (e) {
-    toast("Не удалось проверить обновления");
-  } finally {
-    btnCheckUpdate.disabled = false;
+  } catch {
+    if (els.checkUpdateBtn) els.checkUpdateBtn.textContent = t.updateFailed;
   }
-});
 
-btnApplyUpdate.addEventListener("click", () => {
-  if (applyUpdate()) {
-    toast("Применяем обновление…", 1200);
+  setTimeout(() => {
+    if (els.checkUpdateBtn) {
+      els.checkUpdateBtn.disabled = false;
+      els.checkUpdateBtn.textContent = t.checkUpdate;
+    }
+  }, 2500);
+}
+
+/* ---------- Инициализация ---------- */
+
+async function init() {
+  // Защита: если критичные элементы не найдены — не падаем молча
+  const critical = ['presets', 'start-btn', 'session-clock', 'pause-btn', 'stop-btn'];
+  const missing = critical.filter((id) => !$(id));
+  if (missing.length) {
+    console.error('Не найдены критичные элементы:', missing);
+    // всё равно пытаемся продолжить — вдруг это старая разметка
   }
-});
 
-btnInstall.addEventListener("click", async () => {
-  const ok = await promptInstall();
-  if (ok) {
-    installRow.style.display = "none";
-    toast("Приложение установлено");
+  if (els.appVersion) els.appVersion.textContent = `Версия ${VERSION}`;
+
+  try {
+    settings = await getSettings();
+  } catch {
+    settings = { sound: true, vibration: true, interval: 0, theme: 'system', lastDuration: 10 };
   }
-});
 
-/* ============================================================
-   Старт
-   ============================================================ */
-function init() {
-  loadSettings();
-  applyTheme(getTheme());
-  renderVersion();
+  applyTheme(settings.theme);
+  selectedMinutes = settings.lastDuration || 10;
 
-  renderTabs();
-  renderSettings();
-  renderDesc();
-  resetUI();
+  if (els.presets) {
+    renderPresets(els.presets, selectedMinutes, (min) => {
+      selectedMinutes = min;
+      if (els.customMin) els.customMin.value = '';
+    });
+  }
+
+  if (els.customMin && !PRESETS.includes(selectedMinutes)) {
+    els.customMin.value = selectedMinutes;
+  }
+
+  if (els.customMin) {
+    els.customMin.addEventListener('input', () => {
+      if (els.customMin.value) {
+        els.presets?.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('active'));
+      } else {
+        els.presets?.querySelectorAll('.preset-btn').forEach((b) => {
+          b.classList.toggle('active', Number(b.dataset.min) === selectedMinutes);
+        });
+      }
+    });
+  }
+
+  bindSettings();
+  timer.setSettings(settings);
+
+  if (els.startBtn) els.startBtn.addEventListener('click', startSession);
+  if (els.pauseBtn) els.pauseBtn.addEventListener('click', pauseOrResume);
+  if (els.stopBtn) els.stopBtn.addEventListener('click', stopSession);
+  if (els.checkUpdateBtn) els.checkUpdateBtn.addEventListener('click', checkForUpdates);
+
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => showScreen(tab.dataset.nav));
+  });
+
+  const clearBtn = $('clear-history-btn');
+  if (clearBtn) clearBtn.addEventListener('click', onClearHistory);
+
+  window.addEventListener('beforeunload', (e) => {
+    if (isSessionActive()) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches
+    || window.navigator.standalone;
+  if (isIOS && !isStandalone && els.iosNote) els.iosNote.hidden = false;
+
+  disableZoomGestures();
+  setupServiceWorker();
+  showScreen('timer');
 }
 
 init();
