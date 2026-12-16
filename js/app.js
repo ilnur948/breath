@@ -3,6 +3,7 @@ import { SessionEngine } from "./engine.js";
 import { beep, vibro } from "./audio.js";
 import { toast, fmt, clamp, getTheme, applyTheme, cycleTheme } from "./ui.js";
 import { initPWA, checkForUpdates, applyUpdate, promptInstall } from "./pwa.js";
+import { APP_VERSION, APP_BUILD } from "./version.js";
 
 /* ============================================================
    Состояние
@@ -46,7 +47,7 @@ const btnApplyUpdate = $("btnApplyUpdate");
 const updateRow    = $("updateRow");
 const installRow   = $("installRow");
 const btnInstall   = $("btnInstall");
-const netStatus    = $("netStatus");
+const appVersionEl = $("appVersion");
 
 /* ============================================================
    Настройки
@@ -235,7 +236,7 @@ function releaseWakeLock() {
    Сессия
    ============================================================ */
 let totalCycles = 0;
-let totalDuration = 0; // секунд (оценка)
+let totalDuration = 0;
 let breathCount = 0;
 
 function estimateDuration(queue) {
@@ -243,7 +244,7 @@ function estimateDuration(queue) {
   queue.forEach(([key, dur]) => {
     if (key === "breath") t += dur * 3.5;
     else if (dur > 0) t += dur;
-    else t += 15; // holdEmpty — грубая оценка
+    else t += 15;
   });
   return t;
 }
@@ -277,14 +278,11 @@ function handlePhase({ key, dur, hint, round }) {
   phaseLabel.textContent = PHASE_TEXT[key] || key;
   hintEl.textContent = hint || "";
 
-  // dots
   renderDots(totalCycles, round || 1);
   statCycle.textContent = String(round || 0);
 
-  // ring touch hint
   ringTouch.classList.toggle("visible", key === "holdEmpty");
 
-  // звук/вибрация
   if (key === "inhale" || key === "inhale2") beep("inhale", optSound.checked);
   else if (key === "exhale") beep("exhale", optSound.checked);
   else if (key === "hold" || key === "holdFull" || key === "holdEmpty") beep("hold", optSound.checked);
@@ -305,11 +303,9 @@ function handlePhase({ key, dur, hint, round }) {
   }
 }
 
-function handleTick({ key, elapsed, dur, now }) {
-  // общее время
+function handleTick({ key, elapsed, dur }) {
   statTime.textContent = fmt(engine.elapsedTotal());
 
-  // прогресс
   const total = engine.elapsedTotal();
   if (totalDuration > 0) {
     const pct = Math.min(100, (total / totalDuration) * 100);
@@ -318,14 +314,12 @@ function handleTick({ key, elapsed, dur, now }) {
     statLeft.textContent = fmt(left);
   }
 
-  // счётчик
   if (key === "breath") {
     const perBreath = 3.5;
     const n = Math.min(Math.floor(elapsed / perBreath) + 1, dur);
     breathCount = n;
     counterEl.textContent = String(n);
 
-    // анимация кольца: 40% вдох, 60% выдох
     const frac = (elapsed % perBreath) / perBreath;
     const scale = frac < 0.4
       ? 0.55 + 0.45 * (frac / 0.4)
@@ -345,7 +339,6 @@ function handleTick({ key, elapsed, dur, now }) {
     counterEl.textContent = fmt(elapsed);
   }
 
-  // анимация кольца
   animateRing(key, elapsed, dur);
 }
 
@@ -411,7 +404,6 @@ btnPause.addEventListener("click", () => {
   }
 });
 
-/* Круг — ручной выход из holdEmpty */
 ringWrap.addEventListener("click", () => {
   if (!engine || !engine.running || engine.paused) return;
   engine.skipHoldEmpty();
@@ -424,7 +416,6 @@ ringWrap.addEventListener("keydown", (e) => {
   }
 });
 
-/* Клавиатура */
 document.addEventListener("keydown", (e) => {
   const tag = (e.target && e.target.tagName) || "";
   if (tag === "INPUT" || tag === "TEXTAREA") return;
@@ -438,7 +429,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-/* beforeunload — предупреждение во время сессии */
 window.addEventListener("beforeunload", (e) => {
   if (engine && engine.running) {
     e.preventDefault();
@@ -451,7 +441,7 @@ window.addEventListener("beforeunload", (e) => {
    ============================================================ */
 btnTheme.addEventListener("click", () => {
   cycleTheme();
-  renderDesc(); // перекрасить кольцо под тему (цвет практики не меняется, но пусть)
+  renderDesc();
 });
 
 /* ============================================================
@@ -466,16 +456,25 @@ optVibro.addEventListener("change", () => { settings.vibro = optVibro.checked; s
 optWake.addEventListener("change",  () => { settings.wake  = optWake.checked;  saveSettings(); });
 
 /* ============================================================
+   Версия приложения
+   ============================================================ */
+function renderVersion() {
+  appVersionEl.textContent = `v${APP_VERSION} · ${APP_BUILD}`;
+  appVersionEl.title = navigator.onLine ? "Онлайн" : "Офлайн";
+}
+
+window.addEventListener("online", () => {
+  renderVersion();
+  toast("Сеть появилась");
+});
+window.addEventListener("offline", () => {
+  renderVersion();
+  toast("Офлайн-режим");
+});
+
+/* ============================================================
    PWA
    ============================================================ */
-function updateNetStatus() {
-  const online = navigator.onLine;
-  netStatus.textContent = online ? "Онлайн" : "Офлайн";
-  netStatus.className = "net-status " + (online ? "online" : "offline");
-}
-window.addEventListener("online", () => { updateNetStatus(); toast("Сеть появилась"); });
-window.addEventListener("offline", () => { updateNetStatus(); toast("Офлайн-режим"); });
-
 initPWA({
   onUpdateAvailable: () => {
     updateRow.style.display = "flex";
@@ -527,7 +526,7 @@ btnInstall.addEventListener("click", async () => {
 function init() {
   loadSettings();
   applyTheme(getTheme());
-  updateNetStatus();
+  renderVersion();
 
   renderTabs();
   renderSettings();
