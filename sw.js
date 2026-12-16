@@ -1,4 +1,6 @@
-const VERSION = "v1.0.1";
+// ВАЖНО: при релизе менять здесь И в js/version.js (APP_VERSION).
+// sw.js не может импортировать ES-модули, поэтому строка дублируется.
+const VERSION = "1.0.1";
 const CACHE = `breath-${VERSION}`;
 
 const ASSETS = [
@@ -11,6 +13,7 @@ const ASSETS = [
   "./js/audio.js",
   "./js/pwa.js",
   "./js/ui.js",
+  "./js/version.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
@@ -21,7 +24,6 @@ const ASSETS = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) => cache.addAll(ASSETS))
-    // skipWaiting() не вызываем — ждём команды пользователя
   );
 });
 
@@ -48,7 +50,6 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Навигация: отдаём index.html из кэша (offline-first)
   if (req.mode === "navigate") {
     event.respondWith(
       caches.match("./index.html").then((cached) => cached || fetch(req))
@@ -56,7 +57,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Статика: cache-first, иначе сеть + runtime cache
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;
