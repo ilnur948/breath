@@ -378,9 +378,12 @@ header p { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
   background: #fff;
 }
 
-.net-status { font-size: 13px; font-weight: 600; }
-.net-status.online { color: var(--ok); }
-.net-status.offline { color: var(--warn); }
+.version-status {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-mid);
+  font-variant-numeric: tabular-nums;
+}
 
 /* ---------- Desc ---------- */
 .desc {
