@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>Дыхание — практики</title>
 
 <link rel="manifest" href="manifest.webmanifest">
@@ -59,15 +59,24 @@
 
   <div class="row">
     <label for="optSound">Звуковые сигналы</label>
-    <span class="switch"><input type="checkbox" id="optSound" checked><span class="slider"></span></span>
+    <label class="switch">
+      <input type="checkbox" id="optSound" checked>
+      <span class="slider"></span>
+    </label>
   </div>
   <div class="row">
     <label for="optVibro">Вибрация</label>
-    <span class="switch"><input type="checkbox" id="optVibro" checked><span class="slider"></span></span>
+    <label class="switch">
+      <input type="checkbox" id="optVibro" checked>
+      <span class="slider"></span>
+    </label>
   </div>
   <div class="row">
     <label for="optWake">Не гасить экран</label>
-    <span class="switch"><input type="checkbox" id="optWake" checked><span class="slider"></span></span>
+    <label class="switch">
+      <input type="checkbox" id="optWake" checked>
+      <span class="slider"></span>
+    </label>
   </div>
 
   <div id="cfgArea"></div>
